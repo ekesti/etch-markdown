@@ -7,10 +7,18 @@ import (
 	"ekesti.dev/etch-markdown/ast"
 )
 
+// lineOffsetSegment maps a single line slice inside a joined multi-line inline
+// buffer back to its exact starting byte offset in the full document source.
+type lineOffsetSegment struct {
+	rawStart int
+	srcStart int
+}
+
 // inlineParser parses inline Markdown content with exact source byte spans.
 type inlineParser struct {
 	src           string
-	base          int // byte offset of src[0] in the full document
+	base          int // byte offset of src[0] in the full document (single-line fast path)
+	segs          []lineOffsetSegment
 	opts          Options
 	refs          map[string]*ast.LinkRef
 	footnotes     map[string]*ast.FootnoteDef
@@ -40,8 +48,26 @@ type bracketNode struct {
 	bracketAfter bool
 }
 
+func (p *inlineParser) mapPos(rawPos int) int {
+	if len(p.segs) == 0 {
+		return p.base + rawPos
+	}
+	// Binary search for the last segment with seg.rawStart <= rawPos.
+	lo, hi := 0, len(p.segs)
+	for lo+1 < hi {
+		mid := lo + (hi-lo)/2
+		if p.segs[mid].rawStart <= rawPos {
+			lo = mid
+		} else {
+			hi = mid
+		}
+	}
+	seg := p.segs[lo]
+	return seg.srcStart + (rawPos - seg.rawStart)
+}
+
 func (p *inlineParser) span(start, end int) ast.Span {
-	return ast.Span{Start: p.base + start, End: p.base + end}
+	return ast.Span{Start: p.mapPos(start), End: p.mapPos(end)}
 }
 
 func (p *inlineParser) parse() []ast.Inline {

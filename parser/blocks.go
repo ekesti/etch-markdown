@@ -20,6 +20,7 @@ type srcLine struct {
 type pendingInline struct {
 	raw    string
 	base   int
+	segs   []lineOffsetSegment
 	target *[]ast.Inline
 }
 
@@ -127,6 +128,7 @@ func (st *blockParserState) resolveInlines(_ []ast.Block) {
 		ip := &inlineParser{
 			src:           p.raw,
 			base:          p.base,
+			segs:          p.segs,
 			opts:          st.opts,
 			refs:          st.refs,
 			footnotes:     st.footnotes,
@@ -1089,6 +1091,12 @@ func (st *blockParserState) applyTaskCheckbox(item *ast.ListItem) bool {
 					}
 					st.pending[k].raw = raw[skip:]
 					st.pending[k].base += skip
+					if len(st.pending[k].segs) > 0 {
+						st.pending[k].segs[0].srcStart += skip
+						for m := 1; m < len(st.pending[k].segs); m++ {
+							st.pending[k].segs[m].rawStart -= skip
+						}
+					}
 					return true
 				}
 			}
@@ -1461,7 +1469,7 @@ func parseSetextUnderline(s string) (int, bool) {
 }
 
 func (st *blockParserState) buildSetextHeading(lines []srcLine, level, endOffset int) *ast.Heading {
-	raw, base := joinParagraphLines(lines)
+	raw, base, segs := joinParagraphLines(lines)
 	h := &ast.Heading{
 		Level:  level,
 		Setext: true,
@@ -1471,6 +1479,7 @@ func (st *blockParserState) buildSetextHeading(lines []srcLine, level, endOffset
 		st.pending = append(st.pending, pendingInline{
 			raw:    raw,
 			base:   base,
+			segs:   segs,
 			target: &h.Children,
 		})
 	}
@@ -1478,7 +1487,7 @@ func (st *blockParserState) buildSetextHeading(lines []srcLine, level, endOffset
 }
 
 func (st *blockParserState) buildParagraph(lines []srcLine) *ast.Paragraph {
-	raw, base := joinParagraphLines(lines)
+	raw, base, segs := joinParagraphLines(lines)
 	p := &ast.Paragraph{
 		Span: ast.Span{Start: lines[0].start, End: lines[len(lines)-1].end},
 	}
@@ -1486,33 +1495,40 @@ func (st *blockParserState) buildParagraph(lines []srcLine) *ast.Paragraph {
 		st.pending = append(st.pending, pendingInline{
 			raw:    raw,
 			base:   base,
+			segs:   segs,
 			target: &p.Children,
 		})
 	}
 	return p
 }
 
-func joinParagraphLines(lines []srcLine) (string, int) {
+func joinParagraphLines(lines []srcLine) (string, int, []lineOffsetSegment) {
 	if len(lines) == 0 {
-		return "", 0
+		return "", 0, nil
 	}
 	firstTrim := strings.TrimLeft(lines[0].text, " \t")
 	leading := len(lines[0].text) - len(firstTrim)
 	base := lines[0].start + leading
 	if len(lines) == 1 {
-		return strings.TrimRight(firstTrim, " \t"), base
+		return strings.TrimRight(firstTrim, " \t"), base, nil
 	}
+	segs := make([]lineOffsetSegment, 0, len(lines))
+	segs = append(segs, lineOffsetSegment{rawStart: 0, srcStart: base})
 	var b strings.Builder
 	b.WriteString(firstTrim)
 	for k := 1; k < len(lines); k++ {
 		b.WriteByte('\n')
+		rawStart := b.Len()
+		trimmedLeft := strings.TrimLeft(lines[k].text, " \t")
+		leadK := len(lines[k].text) - len(trimmedLeft)
+		segs = append(segs, lineOffsetSegment{rawStart: rawStart, srcStart: lines[k].start + leadK})
 		if k == len(lines)-1 {
-			b.WriteString(strings.TrimRight(strings.TrimLeft(lines[k].text, " \t"), " \t"))
+			b.WriteString(strings.TrimRight(trimmedLeft, " \t"))
 		} else {
-			b.WriteString(strings.TrimLeft(lines[k].text, " \t"))
+			b.WriteString(trimmedLeft)
 		}
 	}
-	return b.String(), base
+	return b.String(), base, segs
 }
 
 // consumeLinkRefDefs consumes zero or more CommonMark link reference definitions
@@ -1654,7 +1670,6 @@ func (st *blockParserState) parseDefinitionList(termLines []srcLine, lines []src
 	i := defStart
 
 	for {
-		termRaw, termBase := joinParagraphLines(curTermLines)
 		item := ast.DefinitionItem{
 			Span: ast.Span{Start: curTermLines[0].start},
 		}
@@ -1718,11 +1733,6 @@ func (st *blockParserState) parseDefinitionList(termLines []srcLine, lines []src
 		item.Definitions = defs
 		item.Span = ast.Span{Start: itemStart, End: itemEnd}
 		dl.Items = append(dl.Items, item)
-		if termRaw != "" {
-			// Point pending inline to the slice element inside dl.Items?
-			// Note: dl.Items may reallocate on append, so register pending after loop!
-			_ = termBase
-		}
 
 		// Check if another term + definition follows immediately (with optional blank line).
 		nextTermIdx := i
@@ -1745,11 +1755,12 @@ func (st *blockParserState) parseDefinitionList(termLines []srcLine, lines []src
 	for idx := range dl.Items {
 		// Find lines belonging to this item's term.
 		if idx == 0 {
-			raw, base := joinParagraphLines(termLines)
+			raw, base, segs := joinParagraphLines(termLines)
 			if raw != "" {
 				st.pending = append(st.pending, pendingInline{
 					raw:    raw,
 					base:   base,
+					segs:   segs,
 					target: &dl.Items[idx].Term,
 				})
 			}
@@ -1757,11 +1768,12 @@ func (st *blockParserState) parseDefinitionList(termLines []srcLine, lines []src
 			// Single-line subsequent term at dl.Items[idx].Span.Start.
 			for k := defStart; k < len(lines); k++ {
 				if lines[k].start == dl.Items[idx].Span.Start {
-					raw, base := joinParagraphLines([]srcLine{lines[k]})
+					raw, base, segs := joinParagraphLines([]srcLine{lines[k]})
 					if raw != "" {
 						st.pending = append(st.pending, pendingInline{
 							raw:    raw,
 							base:   base,
+							segs:   segs,
 							target: &dl.Items[idx].Term,
 						})
 					}

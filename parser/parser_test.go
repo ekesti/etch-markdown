@@ -482,6 +482,59 @@ func TestCommonMarkAndGFMEdgeCases(t *testing.T) {
 	}
 }
 
+func TestMultilineContainerInlineSpans(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{
+			name: "blockquote line 2 link",
+			src:  "> Line 1\n> See [link](https://example.com)\n",
+			want: "[link](https://example.com)",
+		},
+		{
+			name: "nested blockquote line 2 link",
+			src:  "> > Line 1\n> > See [link](https://example.com)\n",
+			want: "[link](https://example.com)",
+		},
+		{
+			name: "list item line 2 link",
+			src:  "- Line 1\n  See [link](https://example.com)\n",
+			want: "[link](https://example.com)",
+		},
+		{
+			name: "task list item line 2 link",
+			src:  "- [x] Line 1\n  See [link](https://example.com)\n",
+			want: "[link](https://example.com)",
+		},
+		{
+			name: "multiline link across blockquote lines",
+			src:  "> See [multi\n> line](https://example.com)\n",
+			want: "[multi\n> line](https://example.com)",
+		},
+		{
+			name: "indented continuation paragraph link",
+			src:  "Line 1\n   See [link](https://example.com)\n",
+			want: "[link](https://example.com)",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := parser.Parse(tc.src)
+			links := doc.Links()
+			if len(links) != 1 {
+				t.Fatalf("len(Links) = %d, want 1", len(links))
+			}
+			if got := links[0].Span.Slice(doc.Source); got != tc.want {
+				t.Fatalf("Span.Slice = %q (span=%+v), want %q", got, links[0].Span, tc.want)
+			}
+		})
+	}
+}
+
 func BenchmarkParseLargeDoc(b *testing.B) {
 	var sb strings.Builder
 	sb.WriteString("---\ntitle: Benchmark Document\nauthor: Etch\n---\n\n")

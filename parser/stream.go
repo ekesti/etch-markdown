@@ -17,6 +17,7 @@ type StreamParser struct {
 	opts Options
 
 	buf               strings.Builder
+	pendingCR         bool
 	norm              string // full normalized source accumulated so far
 	frontmatter       *ast.Frontmatter
 	fmResolved        bool
@@ -57,8 +58,8 @@ func (s *StreamParser) Write(chunk string) *ast.Document {
 	if chunk == "" {
 		return s.doc
 	}
-	s.buf.WriteString(chunk)
-	s.norm = normalizeInput(s.buf.String())
+	appendNormalizedChunk(&s.buf, chunk, &s.pendingCR)
+	s.norm = s.buf.String()
 	return s.reparseLocked(false)
 }
 
@@ -100,6 +101,7 @@ func (s *StreamParser) Reset() {
 	defer s.mu.Unlock()
 
 	s.buf.Reset()
+	s.pendingCR = false
 	s.norm = ""
 	s.frontmatter = nil
 	s.fmResolved = false
@@ -379,6 +381,45 @@ func parseDocumentTail(
 		References:    st.refs,
 		Footnotes:     st.footnotes,
 		FootnoteOrder: st.footnoteOrder,
+	}
+}
+
+// appendNormalizedChunk incrementally normalizes CRLF, CR, and NUL bytes in
+// chunk into buf in O(len(chunk)) time while preserving exact byte offsets even
+// when a "\r\n" sequence is split across consecutive chunks.
+func appendNormalizedChunk(buf *strings.Builder, chunk string, pendingCR *bool) {
+	if chunk == "" {
+		return
+	}
+	if *pendingCR {
+		*pendingCR = false
+		if chunk[0] == '\n' {
+			chunk = chunk[1:]
+			if chunk == "" {
+				return
+			}
+		}
+	}
+	if !strings.ContainsAny(chunk, "\r\x00") {
+		buf.WriteString(chunk)
+		return
+	}
+	for i := 0; i < len(chunk); i++ {
+		switch chunk[i] {
+		case '\r':
+			buf.WriteByte('\n')
+			if i+1 < len(chunk) {
+				if chunk[i+1] == '\n' {
+					i++
+				}
+			} else {
+				*pendingCR = true
+			}
+		case 0:
+			buf.WriteRune('\uFFFD')
+		default:
+			buf.WriteByte(chunk[i])
+		}
 	}
 }
 

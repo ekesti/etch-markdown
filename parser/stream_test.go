@@ -181,6 +181,53 @@ func TestStreamParserConcurrentAccess(t *testing.T) {
 	}
 }
 
+func TestStreamParserSplitCRLFAndNullBytes(t *testing.T) {
+	t.Parallel()
+
+	// Split CRLF boundaries across chunks, including right after a stabilized block!
+	chunks := []string{
+		"# Title\r",
+		"\n\r",
+		"\nFirst line\r",
+		"\nSecond line with [link](https://example.com)\r",
+		"\n\r",
+		"\nFinal \x00 para\r",
+		"\n",
+	}
+	sp := parser.NewStreamParser()
+	var titlePtr ast.Block
+	for idx, c := range chunks {
+		doc := sp.Write(c)
+		if idx == 2 && sp.StableBlockCount() >= 1 {
+			titlePtr = doc.Blocks[0]
+		}
+		if titlePtr != nil && doc.Blocks[0] != titlePtr {
+			t.Fatalf("heading pointer changed at chunk %d (%q)", idx, c)
+		}
+	}
+	final := sp.Finish()
+	want := parser.Parse(strings.Join(chunks, ""))
+
+	if final.Source != want.Source {
+		t.Fatalf("Source mismatch:\nstream=%q\nstatic=%q", final.Source, want.Source)
+	}
+	if len(final.Blocks) != len(want.Blocks) {
+		t.Fatalf("block count stream=%d static=%d", len(final.Blocks), len(want.Blocks))
+	}
+	for i := range want.Blocks {
+		if final.BlockKey(i) != want.BlockKey(i) {
+			t.Errorf("block %d hash mismatch: stream=%d static=%d", i, final.BlockKey(i), want.BlockKey(i))
+		}
+		if final.Blocks[i].SourceSpan() != want.Blocks[i].SourceSpan() {
+			t.Errorf("block %d span mismatch: stream=%+v static=%+v", i, final.Blocks[i].SourceSpan(), want.Blocks[i].SourceSpan())
+		}
+	}
+	links := final.Links()
+	if len(links) != 1 || links[0].Span.Slice(final.Source) != "[link](https://example.com)" {
+		t.Fatalf("stream link span mismatch: %+v slice=%q", links, links[0].Span.Slice(final.Source))
+	}
+}
+
 func BenchmarkStreamParserTokens(b *testing.B) {
 	var chunks []string
 	for i := 0; i < 20; i++ {
