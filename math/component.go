@@ -178,15 +178,16 @@ func Block(c *ui.Ctx, tex string, opts ...Option) ui.Node {
 	style := buildComponentLayoutStyle(ModeDisplay, cfg, bgForContrast)
 	compiled := compileWithOptionalEngine(cfg.Engine, tex, ModeDisplay, style)
 
+	// Always call ui.Use unconditionally so dynamically toggling WithScrollable
+	// or WithScrollState never shifts Etch hook slots.
+	defaultScroll := ui.Use[ui.ScrollState](c)
 	scrollable := true
 	if cfg.Scrollable != nil {
 		scrollable = *cfg.Scrollable
 	}
-	// If Untie already wrapped to MaxWidth, horizontal scroll is only needed if
-	// the formula has unbreakable overflow, which the scrollport handles cleanly.
 	scrollState := cfg.ScrollState
 	if scrollable && scrollState == nil {
-		scrollState = ui.Use[ui.ScrollState](c)
+		scrollState = defaultScroll
 	}
 
 	outer := ui.Row(c).W(ui.Fill).Align(ui.AlignStart, ui.AlignCenter)

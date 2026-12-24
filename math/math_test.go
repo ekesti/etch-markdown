@@ -363,6 +363,36 @@ func TestBlockHorizontalScrollZeroL2Rebuilds(t *testing.T) {
 	if diffs == 0 {
 		t.Fatal("expected horizontal scroll offset to shift visible math pixels")
 	}
+
+	// Dynamically toggling WithScrollable / WithScrollState must never trigger hook-count DevWarnings.
+	scrollEnabled := ui.NewState(true)
+	useExternal := ui.NewState(false)
+	extScroll := &ui.ScrollState{}
+	tvToggle, err := uitest.NewTestRoot(func(c *ui.Ctx) {
+		ui.Col(c).Fill().PadAll(8).Bg(ui.Hex(0xFFFFFF)).Body(func() {
+			opts := []math.Option{
+				math.WithFontSize(18),
+				math.WithScrollable(scrollEnabled.Get(c)),
+			}
+			if useExternal.Get(c) {
+				opts = append(opts, math.WithScrollState(extScroll))
+			}
+			math.Block(c, wideTeX, opts...)
+		})
+	}, uitest.TestRootOpts{Width: 260, Height: 120, Scale: 1, Backend: uitest.BackendNoop})
+	if err != nil {
+		t.Fatalf("NewTestRoot toggle: %v", err)
+	}
+	t.Cleanup(tvToggle.Close)
+	tvToggle.StepFrame(0)
+	scrollEnabled.Set(false)
+	tvToggle.StepFrame(16 * time.Millisecond)
+	scrollEnabled.Set(true)
+	useExternal.Set(true)
+	tvToggle.StepFrame(32 * time.Millisecond)
+	useExternal.Set(false)
+	tvToggle.StepFrame(48 * time.Millisecond)
+	tvToggle.AssertNoDevWarnings(t)
 }
 
 func TestInlineBaselineInFlowingParagraph(t *testing.T) {
