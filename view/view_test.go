@@ -585,6 +585,65 @@ func TestThemeFromLimnAndSlug(t *testing.T) {
 	}
 }
 
+func TestDynamicStyleReshapeAndRenderBlockHook(t *testing.T) {
+	t.Parallel()
+
+	src := "A paragraph that wraps across multiple lines when rendered at larger font sizes inside a constrained column width.\n\n> Custom intercepted quote\n"
+	fontSize := ui.NewState(float32(22))
+	compact := ui.NewState(false)
+	var interceptedBlock atomic.Bool
+	var scroll ui.ScrollState
+
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
+		fs := fontSize.Get(c)
+		isCompact := compact.Get(c)
+		ui.Box(c).Fill().Body(func() {
+			view.Markdown(c, src, view.Options{
+				Scroll:  &scroll,
+				Compact: isCompact,
+				Theme:   view.Theme{FontSize: fs},
+				RenderBlock: func(c *ui.Ctx, blk ast.Block) bool {
+					if bq, ok := blk.(*ast.Blockquote); ok {
+						interceptedBlock.Store(true)
+						ui.Box(c).TestID("custom-bq").PadAll(6).Body(func() {
+							ui.Text(c, ast.BlockPlainText(bq))
+						})
+						return true
+					}
+					return false
+				},
+			}).Fill()
+		})
+	}, uitest.TestRootOpts{
+		Width:   320,
+		Height:  400,
+		Backend: uitest.BackendSoftware,
+	})
+	if err != nil {
+		t.Fatalf("NewTestRoot: %v", err)
+	}
+	defer tv.Close()
+
+	tv.StepFrame(16 * time.Millisecond)
+	if !interceptedBlock.Load() {
+		t.Fatal("expected Options.RenderBlock to intercept Blockquote")
+	}
+	bqLarge := tv.MustFindByTestID(t, "custom-bq")
+	largeY := bqLarge.Bounds.Y
+
+	// Shrink font size and enable Compact on identical plainText — paragraph MUST reshape smaller!
+	fontSize.Set(11)
+	compact.Set(true)
+	tv.StepFrame(16 * time.Millisecond)
+
+	bqSmall := tv.MustFindByTestID(t, "custom-bq")
+	if bqSmall.Bounds.Y >= largeY-20 {
+		t.Fatalf("expected paragraph to reshape smaller on FontSize 22->11 + Compact=true: largeY=%.1f smallY=%.1f",
+			largeY, bqSmall.Bounds.Y)
+	}
+	tv.AssertNoDevWarnings(t)
+}
+
 func saveTestPNG(t *testing.T, path string, img *image.NRGBA) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {

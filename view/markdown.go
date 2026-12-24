@@ -122,6 +122,9 @@ func optionsHooksMask(o *Options) uint32 {
 	if o.ResolveImage != nil {
 		m |= 1 << 10
 	}
+	if o.RenderBlock != nil {
+		m |= 1 << 11
+	}
 	return m
 }
 

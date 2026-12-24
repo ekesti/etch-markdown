@@ -355,7 +355,6 @@ type inlineParagraphState struct {
 
 	layout   *text.Layout
 	lastW    float32
-	lastKey  uint64
 	lastText string
 
 	// L1 hover & selection state (redraws via ref.RequestDraw without L2 rebuilds).
@@ -573,6 +572,7 @@ func (ctrl *viewCtrl) renderRichInlines(
 	ps.align = align
 	ps.baseFg = fg
 	ps.built = buildRichInlines(inlines, &ctrl.theme, style, fg, trailingCursor)
+	ps.layout = nil
 	if ps.hoverDeco >= len(ps.built.decos) {
 		ps.hoverDeco = -1
 	}

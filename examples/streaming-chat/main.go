@@ -51,7 +51,7 @@ func DFT(x []complex128) []complex128 {
 | :--- | :---: | ---: |
 | Linearity | $af(t) + bg(t)$ | $a\hat{f}(\xi) + b\hat{g}(\xi)$ |
 | Time Shift | $f(t - t_0)$ | $e^{-2\pi i t_0 \xi}\hat{f}(\xi)$ |
-| Parseval | $\int |f(t)|^2 dt$ | $\int |\hat{f}(\xi)|^2 d\xi$ |
+| Parseval | $\int \lvert f(t)\rvert^2 dt$ | $\int \lvert \hat{f}(\xi)\rvert^2 d\xi$ |
 
 Streaming complete! Click **Replay** to watch incremental block stabilization again.
 `

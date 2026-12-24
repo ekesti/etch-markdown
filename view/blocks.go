@@ -26,6 +26,9 @@ func (ctrl *viewCtrl) renderBlock(c *ui.Ctx, blk ast.Block, listDepth int, trail
 	if blk == nil {
 		return
 	}
+	if ctrl.opts.RenderBlock != nil && ctrl.opts.RenderBlock(c, blk) {
+		return
+	}
 	switch b := blk.(type) {
 	case *ast.Heading:
 		ctrl.renderHeading(c, b, trailingCursor)

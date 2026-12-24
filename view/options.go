@@ -88,6 +88,9 @@ type Options struct {
 	RenderFrontmatter func(c *ui.Ctx, p *FrontmatterParts)
 	RenderFootnote    func(c *ui.Ctx, p *FootnoteParts)
 	RenderHTMLBlock   func(c *ui.Ctx, raw string) bool
+	// RenderBlock intercepts any AST block before built-in dispatch; return true
+	// when handled (enabling rich HTML/custom block bridges such as See's mdhtml).
+	RenderBlock func(c *ui.Ctx, blk ast.Block) bool
 }
 
 // CodeBlockParts is passed to Options.CodeBlockView for headless code block customization.
