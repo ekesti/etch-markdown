@@ -150,9 +150,14 @@ func (s *StreamParser) reparseLocked(finishing bool) *ast.Document {
 		s.footnoteOrder,
 	)
 
-	// If the tail introduced a new LinkRef or FootnoteDef and we already had
-	// committed stable blocks, re-parse from scratch once so earlier references resolve.
-	if len(s.stableBlocks) > 0 && (len(tailDoc.References) > len(s.refs) || len(tailDoc.Footnotes) > len(s.footnotes)) {
+	// If the tail introduced or updated a LinkRef or FootnoteDef (or on Finish
+	// when footnotes/refs exist in the tail) and we already had committed stable
+	// blocks, re-parse from scratch so earlier references & footnote indices resolve identically.
+	tailHasLateDefs := !refsEqual(tailDoc.References, s.refs) || !footnotesEqual(tailDoc.Footnotes, s.footnotes)
+	if !tailHasLateDefs && finishing && (strings.Contains(s.norm[s.stableOffset:], "[^") || strings.Contains(s.norm[s.stableOffset:], "]:")) {
+		tailHasLateDefs = true
+	}
+	if len(s.stableBlocks) > 0 && tailHasLateDefs {
 		full := ParseWithOptions(s.norm, s.opts)
 		s.frontmatter = full.Frontmatter
 		s.fmResolved = true
@@ -314,76 +319,6 @@ func couldBeIncompleteFrontmatter(norm string) bool {
 	return strings.HasPrefix(norm, "---\n") || strings.HasPrefix(norm, "+++\n")
 }
 
-func parseDocumentTail(
-	src string,
-	opts Options,
-	slugger *ast.Slugger,
-	baseOffset int,
-	startTaskIdx int,
-	existingRefs map[string]*ast.LinkRef,
-	existingFootnotes map[string]*ast.FootnoteDef,
-	existingFootnoteOrder []string,
-) *ast.Document {
-	lines := splitSrcLines(src, baseOffset)
-	st := &blockParserState{
-		opts:          opts,
-		refs:          copyRefs(existingRefs),
-		footnotes:     copyFootnotes(existingFootnotes),
-		footnoteOrder: append([]string(nil), existingFootnoteOrder...),
-		footnoteSeen:  make(map[string]int, len(existingFootnoteOrder)),
-		slugger:       slugger,
-		taskCounter:   startTaskIdx,
-	}
-	if st.refs == nil {
-		st.refs = make(map[string]*ast.LinkRef)
-	}
-	if st.footnotes == nil {
-		st.footnotes = make(map[string]*ast.FootnoteDef)
-	}
-	for i, lbl := range st.footnoteOrder {
-		st.footnoteSeen[lbl] = i + 1
-	}
-
-	blocks := st.parseBlocks(lines, 0)
-	st.resolveInlines(blocks)
-
-	for _, label := range st.footnoteDefs {
-		if fn := st.footnotes[label]; fn != nil {
-			if _, ok := st.footnoteSeen[label]; !ok {
-				st.footnoteOrder = append(st.footnoteOrder, label)
-				st.footnoteSeen[label] = len(st.footnoteOrder)
-				fn.Index = st.footnoteSeen[label]
-			}
-		}
-	}
-
-	ast.WalkBlocks(blocks, func(b ast.Block) bool {
-		switch x := b.(type) {
-		case *ast.Heading:
-			x.Slug = st.slugger.Slug(ast.PlainText(x.Children))
-		case *ast.ListItem:
-			if x.Task {
-				x.TaskIndex = st.taskCounter
-				st.taskCounter++
-			}
-		}
-		return true
-	})
-
-	hashes := make([]uint64, len(blocks))
-	for i, b := range blocks {
-		hashes[i] = ast.HashBlock(b)
-	}
-	return &ast.Document{
-		Source:        src,
-		Blocks:        blocks,
-		BlockHashes:   hashes,
-		References:    st.refs,
-		Footnotes:     st.footnotes,
-		FootnoteOrder: st.footnoteOrder,
-	}
-}
-
 // appendNormalizedChunk incrementally normalizes CRLF, CR, and NUL bytes in
 // chunk into buf in O(len(chunk)) time while preserving exact byte offsets even
 // when a "\r\n" sequence is split across consecutive chunks.
@@ -443,4 +378,30 @@ func copyFootnotes(m map[string]*ast.FootnoteDef) map[string]*ast.FootnoteDef {
 		out[k] = v
 	}
 	return out
+}
+
+func refsEqual(a, b map[string]*ast.LinkRef) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, va := range a {
+		vb, ok := b[k]
+		if !ok || va == nil || vb == nil || va.Dest != vb.Dest || va.Title != vb.Title {
+			return false
+		}
+	}
+	return true
+}
+
+func footnotesEqual(a, b map[string]*ast.FootnoteDef) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, va := range a {
+		vb, ok := b[k]
+		if !ok || va == nil || vb == nil || va.Index != vb.Index || len(va.Blocks) != len(vb.Blocks) {
+			return false
+		}
+	}
+	return true
 }

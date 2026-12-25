@@ -1,8 +1,10 @@
-// Package parser implements a pure-Go CommonMark + GFM + Extensions Markdown
-// parser (math, GitHub callouts/alerts, footnotes, frontmatter, definition
-// lists, highlights) and an incremental StreamParser for live streaming.
+// Package parser implements a CommonMark 0.31.2 + GFM + Extensions Markdown
+// parser powered by github.com/yuin/goldmark (with extensions for LaTeX math,
+// GitHub callouts/alerts, footnotes, frontmatter, definition lists, and
+// highlights) plus an incremental StreamParser for live streaming.
 //
-// It depends strictly on ekesti.dev/etch-markdown/ast and the Go standard library.
+// It depends strictly on ekesti.dev/etch-markdown/ast, github.com/yuin/goldmark,
+// and the Go standard library.
 package parser
 
 import (
@@ -71,12 +73,7 @@ func ParseInlines(src string) []ast.Inline {
 // ParseInlinesWithOptions parses a single inline Markdown snippet.
 func ParseInlinesWithOptions(src string, opts Options) []ast.Inline {
 	norm := normalizeInput(src)
-	p := &inlineParser{
-		src:  norm,
-		base: 0,
-		opts: opts,
-	}
-	return p.parse()
+	return parseInlinesGoldmark(norm, opts)
 }
 
 // normalizeInput converts CRLF and CR line endings to LF and replaces NUL bytes

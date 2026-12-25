@@ -6,6 +6,7 @@ require (
 	ekesti.dev/etch v1.0.0-alpha.6
 	ekesti.dev/limn v0.10.2
 	github.com/caelyreth/untie v0.5.3
+	github.com/yuin/goldmark v1.8.8
 )
 
 require (

@@ -178,7 +178,7 @@ func TestGFMTables(t *testing.T) {
 	t.Parallel()
 	src := `| Name | Align | Value |
 | :--- | :---: | ---: |
-| Alpha | **bold** | ` + "`a|b`" + ` |
+| Alpha | **bold** | ` + "`a\\|b`" + ` |
 | Escaped \| pipe | $x^2$ | 42 |
 `
 	doc := parser.Parse(src)
@@ -535,6 +535,101 @@ func TestMultilineContainerInlineSpans(t *testing.T) {
 	}
 }
 
+func TestCommonMarkSpecAndHTML5Entities(t *testing.T) {
+	t.Parallel()
+
+	// 1. CommonMark 0.31.2 emphasis delimiter-run precedence & intraword rules
+	emphDoc := parser.Parse("**foo *bar* baz** and foo_bar_baz and foo*bar*baz")
+	if len(emphDoc.Blocks) != 1 {
+		t.Fatalf("expected 1 paragraph, got %d", len(emphDoc.Blocks))
+	}
+	p, ok := emphDoc.Blocks[0].(*ast.Paragraph)
+	if !ok {
+		t.Fatalf("expected *ast.Paragraph, got %T", emphDoc.Blocks[0])
+	}
+	if len(p.Children) < 3 {
+		t.Fatalf("unexpected inline count: %+v", p.Children)
+	}
+	strong, ok := p.Children[0].(*ast.Strong)
+	if !ok {
+		t.Fatalf("first inline = %T, want *ast.Strong", p.Children[0])
+	}
+	foundInnerEm := false
+	for _, ch := range strong.Children {
+		if em, ok := ch.(*ast.Emphasis); ok && ast.PlainText(em.Children) == "bar" {
+			foundInnerEm = true
+		}
+	}
+	if !foundInnerEm {
+		t.Fatalf("nested *bar* inside **...** not found: %+v", strong.Children)
+	}
+	// Intraword underscore must stay literal, while intraword asterisk emphasizes.
+	fullText := ast.PlainText(p.Children)
+	if !strings.Contains(fullText, "foo_bar_baz") {
+		t.Errorf("intraword underscore altered: %q", fullText)
+	}
+	foundIntrawordEm := false
+	for _, inl := range p.Children {
+		if em, ok := inl.(*ast.Emphasis); ok && ast.PlainText(em.Children) == "bar" {
+			foundIntrawordEm = true
+		}
+	}
+	if !foundIntrawordEm {
+		t.Errorf("intraword asterisk foo*bar*baz not emphasized: %+v", p.Children)
+	}
+
+	// 2. Full HTML5 named & numeric character references
+	entInlines := parser.ParseInlines("&CounterClockwiseContourIntegral; &mdash; &copy; &nbsp; &#960; &#x221E;")
+	entText := ast.PlainText(entInlines)
+	for _, want := range []string{"\u2233", "\u2014", "\u00a9", "\u00a0", "\u03c0", "\u221e"} {
+		if !strings.Contains(entText, want) {
+			t.Errorf("HTML5 entity decode missing %q in %q", want, entText)
+		}
+	}
+
+	// 3. Lazy blockquote continuation (CommonMark §5.1)
+	lazyDoc := parser.Parse("> first line\nlazy continuation\n")
+	if len(lazyDoc.Blocks) != 1 {
+		t.Fatalf("lazy blockquote blocks = %d, want 1", len(lazyDoc.Blocks))
+	}
+	bq, ok := lazyDoc.Blocks[0].(*ast.Blockquote)
+	if !ok || len(bq.Blocks) != 1 {
+		t.Fatalf("lazy blockquote structure = %+v", lazyDoc.Blocks[0])
+	}
+	bqPara, ok := bq.Blocks[0].(*ast.Paragraph)
+	if !ok {
+		t.Fatalf("lazy blockquote child = %T, want *ast.Paragraph", bq.Blocks[0])
+	}
+	if got := ast.PlainText(bqPara.Children); !strings.Contains(got, "first line") || !strings.Contains(got, "lazy continuation") {
+		t.Errorf("lazy blockquote text = %q", got)
+	}
+
+	// 4. Indented code block vs fenced code block
+	codeDoc := parser.Parse("    indented := 1\n    indented += 2\n\n```go\nfenced := 3\n```\n")
+	codes := codeDoc.CodeBlocks()
+	if len(codes) != 2 {
+		t.Fatalf("expected 2 code blocks, got %d", len(codes))
+	}
+	if codes[0].Fenced || codes[0].Lang != "" || !strings.Contains(codes[0].Code, "indented := 1") {
+		t.Errorf("indented code block mismatch: %+v", codes[0])
+	}
+	if !codes[1].Fenced || codes[1].Lang != "go" || strings.TrimSpace(codes[1].Code) != "fenced := 3" {
+		t.Errorf("fenced code block mismatch: %+v", codes[1])
+	}
+
+	// 5. Backslash-escaped ASCII punctuation stays literal text
+	escInlines := parser.ParseInlines(`\*not italic\* and \[not link\](https://example.com)`)
+	for _, inl := range escInlines {
+		switch inl.(type) {
+		case *ast.Emphasis, *ast.Strong, *ast.Link:
+			t.Fatalf("escaped punctuation parsed as %T: %+v", inl, escInlines)
+		}
+	}
+	if got := ast.PlainText(escInlines); got != "*not italic* and [not link](https://example.com)" {
+		t.Errorf("escaped text = %q", got)
+	}
+}
+
 func BenchmarkParseLargeDoc(b *testing.B) {
 	var sb strings.Builder
 	sb.WriteString("---\ntitle: Benchmark Document\nauthor: Etch\n---\n\n")
@@ -544,7 +639,7 @@ func BenchmarkParseLargeDoc(b *testing.B) {
 		sb.WriteString("a [link](https://ekesti.dev), currency $5 and $10, and inline math $E = mc^2$.\n\n")
 		sb.WriteString("```go\nfunc fib(n int) int {\n\tif n < 2 { return n }\n\treturn fib(n-1) + fib(n-2)\n}\n```\n\n")
 		sb.WriteString("$$\n\\int_0^1 x^n\\,dx = \\frac{1}{n+1}\n$$\n\n")
-		sb.WriteString("| Col A | Col B | Col C |\n| :--- | :---: | ---: |\n| 1 | *two* | `3|4` |\n| 5 | $x^2$ | 6 |\n\n")
+		sb.WriteString("| Col A | Col B | Col C |\n| :--- | :---: | ---: |\n| 1 | *two* | `3\\|4` |\n| 5 | $x^2$ | 6 |\n\n")
 		sb.WriteString("> [!TIP]\n> Per-block memoization keeps unchanged blocks fast.\n\n")
 		sb.WriteString("- [x] Done item\n- [ ] Pending item\n\n")
 	}

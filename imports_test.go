@@ -14,7 +14,7 @@ const modulePrefix = "ekesti.dev/etch-markdown/"
 
 // TestLayerImportDAG enforces the strict bottom-up tier boundaries of etch-markdown:
 //   - ast: stdlib only
-//   - parser: ast only (+ stdlib)
+//   - parser: ast + github.com/yuin/goldmark/* (+ stdlib)
 //   - math: ast + github.com/caelyreth/untie + public ekesti.dev/etch/* (never internal/*)
 //   - view: ast, parser, math + ekesti.dev/limn/* + public ekesti.dev/etch/* (never internal/*)
 //   - examples/*: ast, parser, math, view + ekesti.dev/limn/* + public ekesti.dev/etch/* (never internal/*)
@@ -39,6 +39,9 @@ func TestLayerImportDAG(t *testing.T) {
 	}
 	allowUntie := map[string]bool{
 		"math": true,
+	}
+	allowGoldmark := map[string]bool{
+		"parser": true,
 	}
 
 	fset := token.NewFileSet()
@@ -88,6 +91,12 @@ func TestLayerImportDAG(t *testing.T) {
 					t.Errorf("%s (layer %q) must not import untie package %q", path, layer, impPath)
 				}
 			}
+			if impPath == "github.com/yuin/goldmark" || strings.HasPrefix(impPath, "github.com/yuin/goldmark/") {
+				if !allowGoldmark[layer] {
+					t.Errorf("%s (layer %q) must not import goldmark package %q", path, layer, impPath)
+				}
+				continue
+			}
 			if strings.HasPrefix(impPath, modulePrefix) {
 				target := strings.Split(strings.TrimPrefix(impPath, modulePrefix), "/")[0]
 				if target == layer {
@@ -97,7 +106,7 @@ func TestLayerImportDAG(t *testing.T) {
 					t.Errorf("%s (layer %q) imports disallowed sibling/higher layer %q (%q)", path, layer, target, impPath)
 				}
 			} else if layer == "ast" || layer == "parser" {
-				// ast and parser are strictly stdlib (+ ast for parser); reject third-party imports.
+				// ast is strictly stdlib; parser allows only ast + github.com/yuin/goldmark/*.
 				firstSeg := strings.Split(impPath, "/")[0]
 				if strings.Contains(firstSeg, ".") {
 					t.Errorf("%s (layer %q) must not import external package %q", path, layer, impPath)
