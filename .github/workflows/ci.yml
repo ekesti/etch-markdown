@@ -48,7 +48,7 @@ jobs:
 
       - name: check public APIs only
         run: |
-          if grep -rnE "(ekesti\.dev/etch|github\.com/caelyreth/untie)/internal/" --include="*.go" .; then
+          if go list -f '{{range .Imports}}{{$.ImportPath}} -> {{.}}{{"\n"}}{{end}}' ./... | grep -E ' -> (ekesti\.dev/etch|github\.com/caelyreth/untie)/internal/'; then
             echo "::error::packages must not import upstream internal/ packages"
             exit 1
           fi
