@@ -3,7 +3,7 @@ module ekesti.dev/etch-markdown
 go 1.27.3
 
 require (
-	ekesti.dev/etch v1.0.0-alpha.6.0.20261227075339-881a1287835c
+	ekesti.dev/etch v1.0.0-alpha.6.0.20261227121423-c22e0db1eab1
 	ekesti.dev/limn v0.10.2
 	github.com/caelyreth/untie v0.5.3
 	github.com/yuin/goldmark v1.8.8

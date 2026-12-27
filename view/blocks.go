@@ -680,6 +680,11 @@ func (ctrl *viewCtrl) renderTable(c *ui.Ctx, tbl *ast.Table) {
 			}
 			totalTableW += colWidths[ci]
 		}
+		if colCount > 1 {
+			totalTableW += float32(colCount - 1)
+		}
+		// Account for 1px left + 1px right outer border (BorderInside).
+		totalTableW += 2
 
 		cellAlign := func(col int, cell ast.TableCell) text.Align {
 			al := cell.Align

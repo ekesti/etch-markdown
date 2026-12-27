@@ -661,3 +661,88 @@ func saveTestPNG(t *testing.T, path string, img *image.NRGBA) {
 		t.Fatalf("close %s: %v", path, err)
 	}
 }
+
+func TestMarkdownTableRowsNoParentOverflow(t *testing.T) {
+	t.Parallel()
+
+	src := `# Tables
+
+## Wide Table
+
+| Column Alpha | Column Beta | Column Gamma | Column Delta |
+| :--- | :---: | :---: | ---: |
+| First value with text | Second cell entry | Third column data | 123.45 ms |
+| Another row entry | Middle value here | Extra metadata | 678.90 ms |
+
+## Narrow Table
+
+| Key | Val |
+| --- | --- |
+| a | 1 |
+`
+
+	// Viewport width 360 is narrower than the 4-column table so totalTableW governs
+	// inside the horizontal scroll container (exact fit for columns + dividers + 2px border).
+	tv, err := uitest.NewTestRoot(func(c *ui.Ctx) {
+		ui.Box(c).Fill().Body(func() {
+			view.Markdown(c, src, view.Options{
+				TestID: "md-tables",
+			}).Fill()
+		})
+	}, uitest.TestRootOpts{
+		Width:   360,
+		Height:  600,
+		Scale:   1,
+		Backend: uitest.BackendSoftware,
+	})
+	if err != nil {
+		t.Fatalf("NewTestRoot: %v", err)
+	}
+	defer tv.Close()
+
+	tv.StepFrame(16 * time.Millisecond)
+	tv.AssertNoDevWarnings(t)
+
+	snap := tv.Root().Dev().TreeSnapshot()
+	byID := make(map[ui.NodeID]ui.DevNodeInfo, len(snap))
+	for _, n := range snap {
+		byID[n.ID] = n
+	}
+
+	inTableSubtree := func(id ui.NodeID) bool {
+		for cur, ok := byID[id]; ok && cur.Parent != 0; cur, ok = byID[cur.Parent] {
+			if p, pok := byID[cur.Parent]; pok && p.Role == input.RoleTable {
+				return true
+			}
+		}
+		return false
+	}
+
+	tables, rows, headers, cells := 0, 0, 0, 0
+	for _, n := range snap {
+		switch n.Role {
+		case input.RoleTable:
+			tables++
+		case input.RoleRow:
+			rows++
+		case input.RoleColumnHeader:
+			headers++
+		case input.RoleCell:
+			cells++
+		}
+		if !n.Visible || !inTableSubtree(n.ID) {
+			continue
+		}
+		p, ok := byID[n.Parent]
+		if !ok || p.Bounds.W <= 0 {
+			continue
+		}
+		if n.Bounds.X < p.Bounds.X-0.5 || n.Bounds.X+n.Bounds.W > p.Bounds.X+p.Bounds.W+0.5 {
+			t.Fatalf("table parent_overflow: node id=%d role=%v label=%q bounds=%+v overflows parent id=%d role=%v bounds=%+v",
+				n.ID, n.Role, n.Label, n.Bounds, p.ID, p.Role, p.Bounds)
+		}
+	}
+	if tables != 2 || rows < 5 || headers != 6 || cells < 10 {
+		t.Fatalf("unexpected table structure: tables=%d rows=%d headers=%d cells=%d", tables, rows, headers, cells)
+	}
+}
